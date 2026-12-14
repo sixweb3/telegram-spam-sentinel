@@ -17,8 +17,12 @@ phrase the operator put in the library.
 Safety properties:
 - DRY_RUN is on unless SENTINEL_DRY_RUN=false (log-only mode).
 - Admin/creator senders are exempt; an admin-check failure fails closed
-  (message skipped, nothing deleted).
+  (message skipped, nothing deleted). is_admin() raises on API failure;
+  handle_message catches it and skips — it never returns a guessed False.
 - Delete is verified before banning; a failed delete never bans.
+- Message-image downloads are size-capped (Bot API 20 MB) before buffering; oversized files are skipped.
+- Persistent poll failures (revoked token, dead network) exit loudly after N consecutive errors (SENTINEL_MAX_UPDATE_FAILURES, default 12) instead of spinning forever; transient errors retry with a bounded counter.
+- Log file rotates (20 MB x 3) via RotatingFileHandler.
 - 429 responses sleep for retry_after and retry once.
 - getUpdates offset is persisted only after handling, so a crash
   replays at most one update (delete/ban are idempotent).
@@ -40,6 +44,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from io import BytesIO
+from logging.handlers import RotatingFileHandler
 
 import imagehash
 import requests
@@ -60,7 +65,8 @@ log = logging.getLogger("sentinel")
 # --------------------------------------------------------------------------
 
 def parse_bool(value, default):
-    """Parse an env boolean; unset/empty/unrecognized -> default."""
+    """Parse an env boolean; unset/empty -> default, anything else that
+    is not a recognized true value -> False."""
     if value is None or value == "":
         return default
     return value.strip().lower() in ("1", "true", "yes", "on")
@@ -198,6 +204,8 @@ class Config:
     save_missed: bool = False
     missed_max: int = 300
     check_permissions: bool = True
+    max_image_bytes: int = 20 * 1024 * 1024   # Telegram Bot API file limit
+    max_update_failures: int = 12             # give up after N consecutive poll failures
 
     def __post_init__(self):
         if not self.refs_dir:
@@ -245,6 +253,9 @@ class Config:
             save_missed=parse_bool(env.get("SENTINEL_SAVE_MISSED"), False),
             missed_max=int(env.get("SENTINEL_MISSED_MAX", "300")),
             check_permissions=parse_bool(env.get("SENTINEL_CHECK_PERMISSIONS"), True),
+            max_image_bytes=int(env.get("SENTINEL_MAX_IMAGE_BYTES",
+                                        str(20 * 1024 * 1024))),
+            max_update_failures=int(env.get("SENTINEL_MAX_UPDATE_FAILURES", "12")),
         )
 
 
@@ -295,12 +306,31 @@ class Sentinel:
         d = self.api("getFile", file_id=file_id)
         if not d.get("ok"):
             return None
+        result = d["result"]
+        # Respect the Bot API's 20MB getFile cap before downloading:
+        # an oversized "image document" must not exhaust memory.
+        if int(result.get("file_size") or 0) > self.cfg.max_image_bytes:
+            log.warning("skipping oversized file_id=%s size=%s",
+                        file_id, result.get("file_size"))
+            return None
         url = "https://api.telegram.org/file/bot{token}/{fp}".format(
-            token=self.cfg.token, fp=d["result"]["file_path"])
-        r = requests.get(url, timeout=60)
-        return Image.open(BytesIO(r.content)).convert("RGB")
+            token=self.cfg.token, fp=result["file_path"])
+        r = requests.get(url, timeout=60, stream=True)
+        buf = BytesIO()
+        total = 0
+        for chunk in r.iter_content(chunk_size=64 * 1024):
+            buf.write(chunk)
+            total += len(chunk)
+            if total > self.cfg.max_image_bytes:
+                log.warning("download aborted, exceeds max_image_bytes file_id=%s", file_id)
+                return None
+        buf.seek(0)
+        return Image.open(buf).convert("RGB")
 
     def is_admin(self, chat_id, user_id):
+        """True/False from the admin list. Raises on API failure so
+        callers fail closed (skip the message) instead of acting on an
+        unchecked sender. A successful empty list means not-an-admin."""
         key = (str(chat_id), int(user_id))
         now = time.monotonic()
         hit = self._admin_cache.get(key)
@@ -308,7 +338,7 @@ class Sentinel:
             return hit[0]
         d = self.api("getChatAdministrators", chat_id=chat_id)
         if not d.get("ok"):
-            return False
+            raise RuntimeError("getChatAdministrators failed: %s" % d)
         res = any(m.get("user", {}).get("id") == user_id
                   and m.get("status") in ("administrator", "creator")
                   for m in d.get("result", []))
@@ -430,6 +460,8 @@ class Sentinel:
             self.log_text(chat_id, mid, uid, uname, text)
             hit = phrase_hit(self.phrases, text)
             if hit:
+                # Deleting the message here deletes its caption image too,
+                # so there is nothing left for the image channel to judge.
                 log.warning("phrase hit %s chat=%s mid=%s uid=%s (%s) | DRY_RUN=%s",
                             hit, chat_id, mid, uid, uname, self.cfg.dry_run)
                 try:
@@ -497,12 +529,21 @@ class Sentinel:
             self.check_bot_permissions()
         offset = load_offset(self.cfg.offset_file)
         log.info("sentinel started offset=%d", offset)
+        consecutive_failures = 0
         while self._running:
             try:
                 d = self.get_updates(offset)
                 if not d.get("ok"):
+                    consecutive_failures += 1
+                    if consecutive_failures >= self.cfg.max_update_failures:
+                        raise RuntimeError(
+                            "getUpdates failed %d times in a row, giving up: %s"
+                            % (consecutive_failures, d))
+                    log.warning("getUpdates failed (%d/%d), retrying in 5s: %s",
+                                consecutive_failures, self.cfg.max_update_failures, d)
                     time.sleep(5)
                     continue
+                consecutive_failures = 0
                 for upd in d.get("result", []):
                     msg = upd.get("message")
                     if msg:
@@ -515,11 +556,21 @@ class Sentinel:
                     offset = upd["update_id"] + 1
                     save_offset(self.cfg.offset_file, offset)
             except requests.RequestException as e:
-                log.warning("network error, retrying in 5s: %s", e)
+                consecutive_failures += 1
+                if consecutive_failures >= self.cfg.max_update_failures:
+                    raise RuntimeError(
+                        "network errors %d in a row, giving up: %s"
+                        % (consecutive_failures, e)) from e
+                log.warning("network error (%d/%d), retrying in 5s: %s",
+                            consecutive_failures, self.cfg.max_update_failures, e)
                 time.sleep(5)
             except Exception:
-                log.exception("main loop error")
-                time.sleep(5)
+                # Programming errors still exit loudly (systemd restarts
+                # with backoff); only expected transient failures above
+                # are retried in-process. RuntimeErrors raised by the
+                # give-up guards land here too.
+                log.exception("main loop error — exiting")
+                raise
         log.info("sentinel exiting, final offset=%d", offset)
 
 
@@ -530,7 +581,8 @@ def main():
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
-        handlers=[logging.FileHandler(cfg.log_file, encoding="utf-8"),
+        handlers=[RotatingFileHandler(cfg.log_file, maxBytes=20 * 1024 * 1024,
+                                      backupCount=3, encoding="utf-8"),
                   logging.StreamHandler(sys.stdout)],
         force=True,
     )

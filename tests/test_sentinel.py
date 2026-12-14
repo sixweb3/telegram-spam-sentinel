@@ -342,5 +342,31 @@ class TestHandleMessage(unittest.TestCase):
         ban.assert_not_called()
 
 
+class TestIsAdminSemantics(unittest.TestCase):
+    def make(self):
+        cfg = s.Config(token="test-token", chats={"-1001"})
+        return s.Sentinel(cfg, [], [], [])
+
+    def test_api_failure_raises_not_false(self):
+        sent = self.make()
+        with mock.patch.object(sent, "api",
+                               return_value={"ok": False, "error_code": 500}):
+            with self.assertRaises(RuntimeError):
+                sent.is_admin("-1001", 42)
+
+    def test_empty_admin_list_means_not_admin(self):
+        sent = self.make()
+        with mock.patch.object(sent, "api",
+                               return_value={"ok": True, "result": []}):
+            self.assertFalse(sent.is_admin("-1001", 42))
+
+    def test_admin_found(self):
+        sent = self.make()
+        body = {"ok": True, "result": [
+            {"user": {"id": 42}, "status": "administrator"}]}
+        with mock.patch.object(sent, "api", return_value=body):
+            self.assertTrue(sent.is_admin("-1001", 42))
+
+
 if __name__ == "__main__":
     unittest.main()
