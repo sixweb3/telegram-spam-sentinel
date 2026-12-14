@@ -1,0 +1,18 @@
+# Telegram Spam Sentinel - example config.
+# The program reads configuration from environment variables only.
+# This file is a readable reference; copy the variables into your
+# systemd unit Environment= lines or export them in your shell.
+
+env:
+  # required: dedicated bot token (BotFather), never shared with
+  # another long-polling bot
+  SENTINEL_BOT_TOKEN: "123456789:AA-example-token-from-BotFather"
+  # comma-separated chat IDs to police; empty = every chat the bot
+  # sees (not recommended)
+  SENTINEL_CHATS: "-1001234567890"
+  # state lives outside the git checkout for real deployments
+  SENTINEL_STATE_DIR: "/var/lib/telegram-spam-sentinel"
+  SENTINEL_DRY_RUN: "true"            # log only, never delete/ban (default)
+  SENTINEL_PHASH_THRESHOLD: "10"      # Hamming distance <= value = image hit
+  SENTINEL_SAVE_MISSED: "false"       # save non-matching images for review
+  SENTINEL_CHECK_PERMISSIONS: "true"  # startup delete+restrict check

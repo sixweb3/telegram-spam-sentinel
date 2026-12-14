@@ -1,0 +1,21 @@
+[Unit]
+Description=Telegram Spam Sentinel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Dedicated, low-privilege user recommended (create one first).
+User=sentinel
+WorkingDirectory=/var/lib/telegram-spam-sentinel
+EnvironmentFile=/etc/telegram-spam-sentinel.env
+ExecStart=/usr/bin/python3 /opt/telegram-spam-sentinel/sentinel.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/telegram-spam-sentinel
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

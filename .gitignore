@@ -1,0 +1,11 @@
+.env
+*.log
+offset.json
+text_messages.jsonl
+missed/
+refs/*
+!refs/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+.DS_Store

@@ -1,0 +1,9 @@
+# Phrases file: one exact ad CTA per line. A message whose
+# whitespace-normalized text contains a whitespace-normalized phrase
+# is deleted and its sender banned (admins exempt, dry-run respected).
+# These are generic placeholders — replace with phrases YOU have
+# confirmed from ads in your own groups. Prefer long, specific CTAs;
+# short fragments collide with normal member speech.
+click my profile to join free
+DM me for free picks
+join my channel for guaranteed wins

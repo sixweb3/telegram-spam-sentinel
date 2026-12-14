@@ -1,0 +1,8 @@
+# Keywords file: one broad keyword per line. Hits are only LOGGED and
+# recorded in text_messages.jsonl for human review — keywords NEVER
+# delete or ban anything. Use this list to surface candidates, then
+# promote confirmed whole CTAs into phrases.txt.
+free money
+casino bonus
+GUARANTEED WIN
+send me your deposit
