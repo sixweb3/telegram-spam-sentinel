@@ -50,8 +50,11 @@ All configuration is via environment variables (see `config.example.yaml`).
 | `SENTINEL_SAVE_MISSED` | `false` | Save non-matching images (640px thumbs + sidecar metadata) for review |
 | `SENTINEL_CHECK_PERMISSIONS` | `true` | Startup verify delete/restrict rights |
 | `SENTINEL_POLL_TIMEOUT` | `30` | `getUpdates` long-poll seconds |
+| `SENTINEL_MAX_IMAGE_BYTES` | `20971520` | Download cap per image file (Bot API limit) |
+| `SENTINEL_MAX_UPDATE_FAILURES` | `12` | Give up (exit) after N consecutive poll failures |
+| `SENTINEL_MISSED_MAX` | `300` | Retention cap for saved missed images |
 
-State files created in `SENTINEL_STATE_DIR`: `sentinel.log`, `offset.json` (persisted only *after* handling, so a crash replays at most one update), `text_messages.jsonl` (every text message + keyword flags, for human review; rotates by halving at 10 MB), and optionally `missed/` diagnostics.
+State files created in `SENTINEL_STATE_DIR`: `sentinel.log` (rotates at 20 MB, 3 backups), `offset.json` (persisted only *after* handling, so a crash replays at most one update), `text_messages.jsonl` (every text message + keyword flags, for human review; rotates by halving at 10 MB), and optionally `missed/` diagnostics.
 
 ## How matching works
 

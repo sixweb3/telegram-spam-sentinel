@@ -16,3 +16,5 @@ env:
   SENTINEL_PHASH_THRESHOLD: "10"      # Hamming distance <= value = image hit
   SENTINEL_SAVE_MISSED: "false"       # save non-matching images for review
   SENTINEL_CHECK_PERMISSIONS: "true"  # startup delete+restrict check
+  SENTINEL_MAX_IMAGE_BYTES: "20971520"  # per-image download cap (Bot API 20MB)
+  SENTINEL_MAX_UPDATE_FAILURES: "12"  # exit loudly after N consecutive poll failures
